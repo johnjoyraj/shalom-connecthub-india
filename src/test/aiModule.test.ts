@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { aiService, detectIndianLanguage, resetAiSandboxForTests } from '../services/aiService';
+import { searchApprovedKnowledge } from '../services/knowledgeRag';
 import { platformStore, resetSandboxForTests } from '../services/platformStore';
 
 describe('Phase 7: Independent AI Automation Module', () => {
@@ -89,5 +90,31 @@ describe('Phase 7: Independent AI Automation Module', () => {
     for (const table of tables) {
       expect(sql).toContain(`ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY;`);
     }
+  });
+
+  it('enforces permission filtering in RAG knowledge retrieval and pgvector migration RLS', async () => {
+    const publicHits = searchApprovedKnowledge(null, 'monthly_budget_cap_inr moderation');
+    expect(publicHits.some((h) => h.visibility === 'admin')).toBe(false);
+    expect(publicHits.some((h) => h.visibility === 'org_member')).toBe(false);
+
+    const regularUser = await platformStore.loginWithPassword('owner@example.in', 'Demo@12345');
+    expect(searchApprovedKnowledge(regularUser, 'monthly_budget_cap_inr', { callerOrgIds: [] }).some((h) => h.visibility === 'admin')).toBe(false);
+    expect(searchApprovedKnowledge(regularUser, 'Organisation Alpha 48 hours', { callerOrgIds: ['other-org'] })).toHaveLength(0);
+    expect(searchApprovedKnowledge(regularUser, 'Organisation Alpha 48 hours', { callerOrgIds: ['org-demo-1'] })).toHaveLength(1);
+
+    const admin = await platformStore.loginWithPassword('admin@shalomconnecthub.in', 'Admin@12345');
+    const adminHits = searchApprovedKnowledge(admin, 'monthly_budget_cap_inr');
+    expect(adminHits.some((h) => h.visibility === 'admin')).toBe(true);
+
+    const groundedAnswer = await aiService.askPlatformAssistant(regularUser, 'How does School Connect handle admissions and classes?');
+    expect(groundedAnswer).toMatch(/School Connect/i);
+    expect(groundedAnswer).toMatch(/Source:/i);
+
+    const ragSql = readFileSync(
+      resolve(process.cwd(), 'supabase/migrations/202612070014_phase10_rag_pgvector.sql'),
+      'utf8'
+    );
+    expect(ragSql).toContain('ALTER TABLE public.ai_documents ENABLE ROW LEVEL SECURITY;');
+    expect(ragSql).toContain('ALTER TABLE public.ai_chunks ENABLE ROW LEVEL SECURITY;');
   });
 });

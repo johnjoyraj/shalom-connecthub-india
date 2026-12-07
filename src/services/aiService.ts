@@ -13,6 +13,7 @@ import type {
 import type { UserWithRoles } from '../types/domain';
 import type { PropertyPurpose } from '../types/property';
 import { hasAdminScope } from './permissions';
+import { searchApprovedKnowledge } from './knowledgeRag';
 import { propertyStore } from './propertyStore';
 import { staffStore } from './staffStore';
 
@@ -560,6 +561,13 @@ export const aiService = {
     if (q.includes('delete') || q.includes('privacy') || q.includes('dpdpa')) {
       return `You can manage notification consent or submit a formal Account Deletion Request anytime under Dashboard → Settings. Statutory grievance email: ${BRAND_INFO.grievanceEmail}.`;
     }
+
+    const hits = searchApprovedKnowledge(user, rawQ, { topK: 2 });
+    if (hits.length > 0) {
+      const top = hits[0];
+      return `${top.content} (Source: ${top.title} — ${top.sourcePath})`;
+    }
+
     return `Welcome to ${BRAND_INFO.name}! You can use one unified account for Staff Connect, Property Connect, and School Connect across all 28 Indian States & 8 UTs. Ask about plans, privacy, or listing steps anytime.`;
   },
 
